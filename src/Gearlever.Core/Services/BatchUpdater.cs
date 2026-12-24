@@ -62,6 +62,14 @@ public sealed class BatchUpdateRunner
                         return;
                     }
 
+                    if (_provider.IsAppRunning(item.Element))
+                    {
+                        state.ErrorMessage = "应用正在运行，请关闭后重试";
+                        state.State = UpdateItemState.Failed;
+                        lock (state) onUpdate?.Invoke(state);
+                        return;
+                    }
+
                     lock (_managers) _managers.Add(item.Manager);
                     state.State = UpdateItemState.Downloading;
                     onUpdate?.Invoke(state);

@@ -2,7 +2,8 @@
 
 将 [mijorus/gearlever](https://github.com/mijorus/gearlever)（Python + GTK4/Adwaita）完整改写为 **.NET 11 + Avalonia 12** 的桌面应用，并保持与原版兼容的目录布局、安全提取机制与更新机制，同时新增代理选择、并发下载、下载显示优化和界面重做。
 
-> 原版协议为 GPL-3.0，本项目同样以 GPL-3.0 发布，并复用原版应用图标。  
+> 本项目采用 **MITNC-1.0（MIT + No Claude License）**，协议全文见仓库根目录 `LICENSE`，上游协议模板：<https://github.com/the-shop/mitnc>；SPDX：`LicenseRef-MITNC-1.0`。  
+> 本项目重新设计了应用图标，不复用原版 GPL 图标；`tests/testfiles/demo.AppImage` 仅作为原版测试素材用于兼容性测试，遵循其上游授权。  
 > 本仓库核心目标不是“另起炉灶”，而是在不破坏已有已集成应用、配置和更新源的前提下完成原生 AOT 移植。
 
 ---
@@ -187,6 +188,7 @@ gearlever --fetch-updates
 - 刷新元数据不再丢失自定义更新源。
 - 替换安装时保留原应用配置（网站等），而不是先卸载删除配置。
 - 同名冲突检测兼容“保留两者”带 `(版本)` 后缀的桌面名称以及 `X-AppImage-Name`。
+- “更新全部”与“发现 N 个更新”使用同一份更新可用集合；若待更新应用正在运行，不再静默显示“没有更新”，而是明确弹窗列出需要关闭的应用（部分应用可更新时其余应用照常进入更新队列），批量更新执行前也会再次检查运行状态。
 - 所有 JSON 使用源生成，Avalonia 使用编译绑定，满足 NativeAOT 裁剪要求。
 
 ---
