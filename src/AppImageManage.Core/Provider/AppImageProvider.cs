@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -541,22 +542,161 @@ public sealed class AppImageProvider
     private static List<string> FilterExecCodes(List<string> tokens) =>
         tokens.Where(t => !ExecCodes.Contains(t)).ToList();
 
-    public bool IsAppRunning(AppImageElement el)
+    private sealed record ProcessInfo(int Pid, int Ppid, string Exe);
+
+    private static List<ProcessInfo> QueryProcesses(bool withParent)
     {
-        if (string.IsNullOrEmpty(el.FilePath)) return false;
+        var result = new List<ProcessInfo>();
         try
         {
-            var result = ProcessRunner.Run(["ps", "-eo", "exe"], host: true, timeoutMs: 10000);
-            foreach (var line in result.StdOut.Split('\n'))
+            var format = withParent ? "pid=,ppid=,exe=" : "pid=,exe=";
+            var run = ProcessRunner.Run(["ps", "-eo", format], host: true, timeoutMs: 10000);
+            foreach (var raw in run.StdOut.Split('\n'))
             {
-                if (line.Trim() == el.FilePath) return true;
+                var line = raw.Trim();
+                if (line.Length == 0) continue;
+                var pos = 0;
+                if (!TryReadToken(line, ref pos, out var pidText) || !int.TryParse(pidText, out var pid)) continue;
+                var ppid = 0;
+                if (withParent)
+                {
+                    if (!TryReadToken(line, ref pos, out var ppidText) || !int.TryParse(ppidText, out ppid)) continue;
+                }
+                while (pos < line.Length && char.IsWhiteSpace(line[pos])) pos++;
+                if (pos >= line.Length) continue;
+                var exe = line[pos..].TrimEnd();
+                result.Add(new ProcessInfo(pid, ppid, exe));
             }
         }
         catch (Exception ex)
         {
             Log.Warn("ps failed: " + ex.Message);
         }
-        return false;
+        return result;
+    }
+
+    private static bool TryReadToken(string line, ref int pos, out string token)
+    {
+        while (pos < line.Length && char.IsWhiteSpace(line[pos])) pos++;
+        var start = pos;
+        while (pos < line.Length && !char.IsWhiteSpace(line[pos])) pos++;
+        token = start < pos ? line[start..pos] : "";
+        return token.Length > 0;
+    }
+
+    private List<int> GetRunningMainPids(AppImageElement el)
+    {
+        if (string.IsNullOrEmpty(el.FilePath)) return new List<int>();
+        return QueryProcesses(false)
+            .Where(p => string.Equals(p.Exe, el.FilePath, StringComparison.Ordinal))
+            .Select(p => p.Pid)
+            .ToList();
+    }
+
+    private static HashSet<int> CollectProcessTree(List<ProcessInfo> all, IEnumerable<int> roots)
+    {
+        var tree = new HashSet<int>();
+        var queue = new Queue<int>();
+        foreach (var root in roots)
+            if (tree.Add(root)) queue.Enqueue(root);
+
+        var children = new Dictionary<int, List<int>>();
+        foreach (var p in all)
+        {
+            if (!children.TryGetValue(p.Ppid, out var list))
+            {
+                list = new List<int>();
+                children[p.Ppid] = list;
+            }
+            list.Add(p.Pid);
+        }
+        while (queue.Count > 0)
+        {
+            var pid = queue.Dequeue();
+            if (!children.TryGetValue(pid, out var kids)) continue;
+            foreach (var kid in kids)
+                if (tree.Add(kid)) queue.Enqueue(kid);
+        }
+        return tree;
+    }
+
+    public bool IsAppRunning(AppImageElement el)
+    {
+        try
+        {
+            return GetRunningMainPids(el).Count > 0;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("ps failed: " + ex.Message);
+            return false;
+        }
+    }
+
+    private static void SendSignal(string signal, IEnumerable<int> pids)
+    {
+        var list = pids.Distinct().ToList();
+        if (list.Count == 0) return;
+        var args = new List<string> { "kill", "-" + signal };
+        args.AddRange(list.Select(p => p.ToString()));
+        Log.Info($"Sending SIG{signal} to processes: {string.Join(", ", list)}");
+        try
+        {
+            if (ProcessRunner.FindOnPath("kill") is not null)
+            {
+                ProcessRunner.Run(args, host: true, timeoutMs: 5000);
+            }
+            else
+            {
+                foreach (var pid in list)
+                {
+                    try { Process.GetProcessById(pid).Kill(); } catch { /* ignore */ }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Debug("Sending signal failed: " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Closes all processes belonging to the AppImage: sends SIGTERM first, waits for a graceful
+    /// exit, then falls back to SIGKILL for any remaining processes. Returns true if the app is no
+    /// longer running.
+    /// </summary>
+    public async Task<bool> CloseRunningAppAsync(AppImageElement el, CancellationToken ct = default, int gracefulTimeoutMs = 6000)
+    {
+        if (!IsAppRunning(el)) return true;
+
+        var all = QueryProcesses(true);
+        var roots = all.Where(p => string.Equals(p.Exe, el.FilePath, StringComparison.Ordinal))
+            .Select(p => p.Pid).ToList();
+        if (roots.Count == 0) return true;
+
+        SendSignal("TERM", CollectProcessTree(all, roots));
+        var deadline = DateTime.UtcNow.AddMilliseconds(gracefulTimeoutMs);
+        while (DateTime.UtcNow < deadline)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!IsAppRunning(el)) return true;
+            await Task.Delay(200, ct);
+        }
+
+        all = QueryProcesses(true);
+        roots = all.Where(p => string.Equals(p.Exe, el.FilePath, StringComparison.Ordinal))
+            .Select(p => p.Pid).ToList();
+        if (roots.Count == 0) return true;
+        SendSignal("KILL", CollectProcessTree(all, roots));
+
+        var forceDeadline = DateTime.UtcNow.AddMilliseconds(2500);
+        while (DateTime.UtcNow < forceDeadline)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!IsAppRunning(el)) return true;
+            await Task.Delay(100, ct);
+        }
+        return !IsAppRunning(el);
     }
 
     // ---------------------------------------------------------------------

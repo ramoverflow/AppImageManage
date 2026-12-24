@@ -356,7 +356,7 @@ public sealed class UpdateCoordinator
                         eventProgress = progress;
                     }
                     OnUi(() => BatchItemProgressChanged?.Invoke(eventProgress));
-                }, batch.Cts.Token);
+                }, (element, token) => ConfirmRunningAppAsync(batch, element, token), batch.Cts.Token);
             }
         }
         catch (Exception ex)
@@ -379,6 +379,77 @@ public sealed class UpdateCoordinator
             NotifyCheckChanged();
             OnUi(() => BatchCompleted?.Invoke(batch));
         }
+    }
+
+    private Task<bool> ConfirmRunningAppAsync(ActiveBatch batch, AppImageElement element, CancellationToken ct)
+    {
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Dispatcher.UIThread.Post(async () =>
+        {
+            try
+            {
+                var provider = batch.Context.Provider;
+                string? hint = null;
+                while (true)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (!provider.IsAppRunning(element))
+                    {
+                        tcs.TrySetResult(true);
+                        return;
+                    }
+
+                    var choice = await Dialogs.RunningAppChoiceAsync(element.Name, hint, ct);
+                    if (ct.IsCancellationRequested || choice == RunningAppChoice.Cancel)
+                    {
+                        tcs.TrySetResult(false);
+                        return;
+                    }
+
+                    if (choice == RunningAppChoice.CloseByApp)
+                    {
+                        bool closed;
+                        try
+                        {
+                            closed = await Task.Run(async () => await provider.CloseRunningAppAsync(element, ct), ct);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            tcs.TrySetResult(false);
+                            return;
+                        }
+                        if (!provider.IsAppRunning(element))
+                        {
+                            tcs.TrySetResult(true);
+                            return;
+                        }
+                        hint = closed
+                            ? "自动关闭后应用仍在运行，请手动关闭后再试。"
+                            : "无法自动关闭该应用，请手动关闭后再试。";
+                    }
+                    else
+                    {
+                        await Task.Delay(150, ct);
+                        if (!provider.IsAppRunning(element))
+                        {
+                            tcs.TrySetResult(true);
+                            return;
+                        }
+                        hint = "应用仍在运行，请完全退出该应用后再继续。";
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                tcs.TrySetResult(false);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Confirm running app failed", ex);
+                tcs.TrySetResult(false);
+            }
+        });
+        return tcs.Task;
     }
 
     public void CancelBatch()

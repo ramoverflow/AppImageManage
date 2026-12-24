@@ -674,6 +674,11 @@ public partial class AppDetailsViewModel : PageViewModel
             UpdateProgressText = FormatDownloadProgress(new DownloadProgress(
                 progress.BytesReceived, progress.TotalBytes, progress.BytesPerSecond));
         }
+        else if (progress.State == UpdateItemState.WaitingForUser)
+        {
+            UpdateProgress = 1;
+            UpdateProgressText = "更新已下载，应用正在运行，等待关闭后安装...";
+        }
         else if (progress.State == UpdateItemState.Installing)
         {
             UpdateProgress = 1;

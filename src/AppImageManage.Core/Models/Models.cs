@@ -84,6 +84,7 @@ public enum UpdateItemState
 {
     Queued,
     Downloading,
+    WaitingForUser,
     Installing,
     Done,
     Failed,

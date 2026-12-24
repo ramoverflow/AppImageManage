@@ -7,6 +7,13 @@ using Avalonia.Threading;
 
 namespace AppImageManage.App;
 
+public enum RunningAppChoice
+{
+    CloseByApp,
+    ManualClosed,
+    Cancel,
+}
+
 public static class Dialogs
 {
     private static readonly IBrush Bg = new SolidColorBrush(Color.Parse("#121722"));
@@ -135,6 +142,71 @@ public static class Dialogs
         if (owner is not null) await dialog.ShowDialog(owner);
         else dialog.Show();
         return result;
+    }
+
+    public static async Task<RunningAppChoice> RunningAppChoiceAsync(string appName, string? hint, CancellationToken ct = default)
+    {
+        if (ct.IsCancellationRequested) return RunningAppChoice.Cancel;
+
+        var choice = RunningAppChoice.Cancel;
+        var dialog = CreateWindow("应用正在运行", 580);
+        var panel = new StackPanel { Spacing = 14, Margin = new Thickness(22) };
+        panel.Children.Add(new TextBlock
+        {
+            Text = "更新已下载完成，但应用正在运行",
+            FontSize = 18,
+            FontWeight = FontWeight.SemiBold,
+            Foreground = Fg,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"“{appName}”的更新已经下载完成，需要先关闭该应用才能安装更新。\n你可以手动关闭应用后继续，也可以让 AppImageManage 关闭应用后再安装。",
+            FontSize = 13,
+            Foreground = FgMuted,
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 536,
+        });
+        if (!string.IsNullOrEmpty(hint))
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = hint,
+                FontSize = 12,
+                Foreground = new SolidColorBrush(Color.Parse("#F5A524")),
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 536,
+            });
+        }
+        var buttons = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var cancel = MakeButton("取消更新", new SolidColorBrush(Color.Parse("#232C3D")), Fg);
+        cancel.Margin = new Thickness(0, 0, 8, 6);
+        var manual = MakeButton("我已手动关闭，继续", new SolidColorBrush(Color.Parse("#232C3D")), Fg);
+        manual.Margin = new Thickness(0, 0, 8, 6);
+        var closeByApp = MakeButton("由本应用关闭并继续", Accent, WhiteBrush);
+        closeByApp.Margin = new Thickness(0, 0, 0, 6);
+        cancel.Click += (_, _) => { choice = RunningAppChoice.Cancel; dialog.Close(); };
+        manual.Click += (_, _) => { choice = RunningAppChoice.ManualClosed; dialog.Close(); };
+        closeByApp.Click += (_, _) => { choice = RunningAppChoice.CloseByApp; dialog.Close(); };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(manual);
+        buttons.Children.Add(closeByApp);
+        panel.Children.Add(buttons);
+        dialog.Content = panel;
+
+        using var registration = ct.Register(() =>
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                choice = RunningAppChoice.Cancel;
+                try { dialog.Close(); } catch { /* ignored */ }
+            });
+        });
+
+        var owner = Owner;
+        if (owner is not null) await dialog.ShowDialog(owner);
+        else dialog.Show();
+        return choice;
     }
 
     private static Window CreateWindow(string title, double width) => new()

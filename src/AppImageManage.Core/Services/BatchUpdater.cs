@@ -27,6 +27,7 @@ public sealed class BatchUpdateRunner
         IReadOnlyList<BatchUpdateItem> items,
         int concurrency,
         Action<UpdateItemProgress>? onUpdate,
+        Func<AppImageElement, CancellationToken, Task<bool>>? confirmNotRunning,
         CancellationToken ct)
     {
         if (items.Count == 0) return;
@@ -85,9 +86,56 @@ public sealed class BatchUpdateRunner
 
                     var downloaded = await item.Manager.DownloadAsync(progress, ct);
 
-                    state.State = UpdateItemState.Installing;
                     state.Fraction = 1;
                     state.BytesPerSecond = 0;
+                    if (_provider.IsAppRunning(item.Element))
+                    {
+                        if (confirmNotRunning is null)
+                        {
+                            item.Manager.Cleanup();
+                            state.ErrorMessage = "应用正在运行，请关闭后重试";
+                            state.State = UpdateItemState.Failed;
+                            lock (state) onUpdate?.Invoke(state);
+                            return;
+                        }
+
+                        state.State = UpdateItemState.WaitingForUser;
+                        lock (state) onUpdate?.Invoke(state);
+                        bool proceed = false;
+                        try
+                        {
+                            proceed = await confirmNotRunning(item.Element, ct);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            proceed = false;
+                        }
+
+                        if (ct.IsCancellationRequested)
+                        {
+                            item.Manager.Cleanup();
+                            state.State = UpdateItemState.Cancelled;
+                            lock (state) onUpdate?.Invoke(state);
+                            return;
+                        }
+                        if (!proceed)
+                        {
+                            item.Manager.Cleanup();
+                            state.State = UpdateItemState.Cancelled;
+                            lock (state) onUpdate?.Invoke(state);
+                            return;
+                        }
+                        if (_provider.IsAppRunning(item.Element))
+                        {
+                            item.Manager.Cleanup();
+                            state.ErrorMessage = "应用仍在运行，更新未安装";
+                            state.State = UpdateItemState.Failed;
+                            lock (state) onUpdate?.Invoke(state);
+                            return;
+                        }
+                    }
+
+                    state.State = UpdateItemState.Installing;
                     lock (state) onUpdate?.Invoke(state);
 
                     await _installLock.WaitAsync(ct);

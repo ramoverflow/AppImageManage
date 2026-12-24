@@ -49,6 +49,12 @@ public partial class UpdateQueueItemViewModel : ObservableObject
                 DetailText = string.Join(" · ", parts);
                 StateBadge = "下载中";
                 break;
+            case UpdateItemState.WaitingForUser:
+                Progress = 1;
+                StateText = "等待关闭应用";
+                DetailText = "更新已下载，应用正在运行，等待关闭后安装";
+                StateBadge = "等待关闭";
+                break;
             case UpdateItemState.Installing:
                 Progress = 1;
                 StateText = "正在安装更新...";
@@ -317,10 +323,12 @@ public partial class UpdateQueueViewModel : PageViewModel
         var failed = Items.Count(i => i.State == UpdateItemState.Failed);
         var downloading = Items.Count(i => i.State == UpdateItemState.Downloading);
         var installing = Items.Count(i => i.State == UpdateItemState.Installing);
+        var waiting = Items.Count(i => i.State == UpdateItemState.WaitingForUser);
         var queued = Items.Count(i => i.State == UpdateItemState.Queued);
         var cancelled = Items.Count(i => i.State == UpdateItemState.Cancelled);
         var parts = new List<string> { $"已完成 {done}/{Items.Count}" };
         if (downloading > 0) parts.Add($"下载中 {downloading}");
+        if (waiting > 0) parts.Add($"等待关闭 {waiting}");
         if (installing > 0) parts.Add($"安装中 {installing}");
         if (queued > 0) parts.Add($"排队 {queued}");
         if (failed > 0) parts.Add($"失败 {failed}");
@@ -345,6 +353,7 @@ public partial class UpdateQueueViewModel : PageViewModel
             {
                 UpdateItemState.Done or UpdateItemState.Failed => 1,
                 UpdateItemState.Downloading => progress.Fraction,
+                UpdateItemState.WaitingForUser => 1,
                 UpdateItemState.Installing => 1,
                 _ => 0,
             };

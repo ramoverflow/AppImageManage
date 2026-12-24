@@ -45,6 +45,7 @@ internal static class Program
         TestProxyConfig();
         TestElfHelpers();
         TestOperationContext();
+        TestRunningAppClose();
         TestEndToEndInstall();
         Console.WriteLine($"\n{_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
@@ -290,6 +291,59 @@ internal static class Program
             Environment.SetEnvironmentVariable("XDG_DATA_HOME", oldXdgData);
             Environment.SetEnvironmentVariable("XDG_STATE_HOME", oldXdgState);
             Environment.SetEnvironmentVariable("XDG_CACHE_HOME", oldXdgCache);
+            try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true); } catch { }
+        }
+    }
+
+    private static void TestRunningAppClose()
+    {
+        Console.WriteLine("Running app detection / close");
+        var tempRoot = Path.Combine(Path.GetTempPath(), "appimagemanage-run-" + AppPaths.RandomString());
+        Directory.CreateDirectory(tempRoot);
+        var fakeApp = Path.Combine(tempRoot, "fake.AppImage");
+        System.Diagnostics.Process? process = null;
+        try
+        {
+            var sleepPath = new[] { "/usr/bin/sleep", "/bin/sleep" }.FirstOrDefault(File.Exists);
+            if (sleepPath is null)
+            {
+                Console.WriteLine("  SKIP sleep binary not found");
+                return;
+            }
+            File.Copy(sleepPath, fakeApp, overwrite: true);
+            File.SetUnixFileMode(fakeApp,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+            process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = fakeApp,
+                ArgumentList = { "30" },
+                UseShellExecute = false,
+            });
+
+            var ctx = new CoreContext(new AppPaths());
+            var el = new AppImageElement { Name = "Fake", FilePath = fakeApp };
+            var running = false;
+            for (var i = 0; i < 30 && !running; i++)
+            {
+                running = ctx.Provider.IsAppRunning(el);
+                if (!running) Thread.Sleep(100);
+            }
+            Check(running, "IsAppRunning detects running AppImage");
+
+            var closed = ctx.Provider.CloseRunningAppAsync(el, gracefulTimeoutMs: 4000).GetAwaiter().GetResult();
+            Check(closed, "CloseRunningAppAsync reports closed");
+            Check(!ctx.Provider.IsAppRunning(el), "IsAppRunning false after close");
+            Check(process is null || process.WaitForExit(3000), "running process exited");
+        }
+        finally
+        {
+            try
+            {
+                if (process is { HasExited: false }) process.Kill(entireProcessTree: true);
+            }
+            catch { /* ignore */ }
             try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true); } catch { }
         }
     }
