@@ -33,9 +33,9 @@ public partial class InstalledView : UserControl
         }
     }
 
-    private async void OnCheckUpdatesClick(object? sender, RoutedEventArgs e)
+    private void OnCheckUpdatesClick(object? sender, RoutedEventArgs e)
     {
-        if (Vm is not null) await Vm.CheckUpdatesAsync();
+        Vm?.CheckUpdatesAsync();
     }
 
     private async void OnUpdateAllClick(object? sender, RoutedEventArgs e)

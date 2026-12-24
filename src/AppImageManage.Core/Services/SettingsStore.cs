@@ -19,6 +19,24 @@ public sealed class AppSettings
     [JsonPropertyName("proxy_url")] public string ProxyUrl { get; set; } = "";
     [JsonPropertyName("download_concurrency")] public int DownloadConcurrency { get; set; } = 3;
     [JsonPropertyName("show_download_speed")] public bool ShowDownloadSpeed { get; set; } = true;
+
+    public AppSettings Clone() => new()
+    {
+        AppImagesDefaultFolder = AppImagesDefaultFolder,
+        MoveAppImageOnIntegration = MoveAppImageOnIntegration,
+        ExecAsNameForTerminalApps = ExecAsNameForTerminalApps,
+        DebugLogs = DebugLogs,
+        FirstRun = FirstRun,
+        ManageFilesOutsideDefaultFolder = ManageFilesOutsideDefaultFolder,
+        IsMaximized = IsMaximized,
+        FetchUpdatesInBackground = FetchUpdatesInBackground,
+        PreviewMinimalUi = PreviewMinimalUi,
+        BlockUnsafeExtractor = BlockUnsafeExtractor,
+        ProxyMode = ProxyMode,
+        ProxyUrl = ProxyUrl,
+        DownloadConcurrency = DownloadConcurrency,
+        ShowDownloadSpeed = ShowDownloadSpeed,
+    };
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNameCaseInsensitive = true)]

@@ -4,7 +4,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using AppImageManage.App.Services;
 using AppImageManage.Core.Models;
 using AppImageManage.Core.Services;
-using AppImageManage.Core.Update;
 
 namespace AppImageManage.App.ViewModels;
 
@@ -84,10 +83,9 @@ public partial class UpdateQueueItemViewModel : ObservableObject
 public partial class UpdateQueueViewModel : PageViewModel
 {
     private readonly MainWindowViewModel _shell;
-    private List<BatchUpdateItem> _batchItems = new();
-    private BatchUpdateRunner? _runner;
-    private CancellationTokenSource? _cts;
-    private ProxyConfig? _previousProxy;
+    private List<AppImageElement> _pendingElements = new();
+    private readonly Dictionary<AppImageElement, UpdateItemProgress> _latest = new();
+    private ActiveBatch? _currentBatch;
 
     public ObservableCollection<UpdateQueueItemViewModel> Items { get; } = new();
     public ObservableCollection<int> ConcurrencyOptions { get; } = new() { 1, 2, 3, 4, 6, 8 };
@@ -127,6 +125,9 @@ public partial class UpdateQueueViewModel : PageViewModel
     {
         _shell = shell;
         SelectedConcurrency = 3;
+        _shell.Coordinator.BatchStarted += OnBatchStarted;
+        _shell.Coordinator.BatchItemProgressChanged += OnBatchItemProgressChanged;
+        _shell.Coordinator.BatchCompleted += OnBatchCompleted;
     }
 
     partial void OnSelectedProxyIndexChanged(int value)
@@ -135,16 +136,18 @@ public partial class UpdateQueueViewModel : PageViewModel
         ProxyModeHint = value >= 0 && value < ProxyModeHints.Count ? ProxyModeHints[value] : "";
     }
 
-    public void Prepare(IReadOnlyList<BatchUpdateItem> items)
+    public void Prepare(IReadOnlyList<AppImageElement> elements)
     {
-        _cts?.Cancel();
-        _batchItems = items.ToList();
+        if (_shell.Coordinator.IsBatchRunning) return;
+
+        _pendingElements = elements.ToList();
         _latest.Clear();
+        _currentBatch = null;
         Items.Clear();
         var provider = _shell.Context.Provider;
-        foreach (var item in items)
+        foreach (var element in elements)
         {
-            var app = new AppItemViewModel(item.Element);
+            var app = new AppItemViewModel(element);
             app.LoadIcon(provider);
             Items.Add(new UpdateQueueItemViewModel(app));
         }
@@ -182,24 +185,24 @@ public partial class UpdateQueueViewModel : PageViewModel
         ConcurrencySummary = $"最多同时下载 {value} 个文件";
         if (_shell.Context.Settings.Current.DownloadConcurrency != value)
         {
-            // Remember the last chosen concurrency; the queue itself still uses the selected value.
+            // Remember the last chosen concurrency; the active batch keeps its own snapshot.
             _shell.Context.Settings.Update(s => s.DownloadConcurrency = value);
         }
     }
 
-    public async Task StartAsync()
+    public Task StartAsync()
     {
-        if (IsRunning || _batchItems.Count == 0) return;
+        if (IsRunning || _pendingElements.Count == 0 || _shell.Coordinator.IsBatchRunning) return Task.CompletedTask;
         ErrorText = "";
 
-        ProxyConfig? overrideConfig;
+        ProxyConfig proxy;
         if (SelectedProxyIndex == 0)
         {
-            overrideConfig = null;
+            proxy = _shell.Context.Settings.GetProxyConfig();
         }
         else if (SelectedProxyIndex == 1)
         {
-            overrideConfig = new ProxyConfig("none", "");
+            proxy = new ProxyConfig("none", "");
         }
         else
         {
@@ -207,22 +210,67 @@ public partial class UpdateQueueViewModel : PageViewModel
             if (!HttpNetwork.IsValidProxyUrl(url))
             {
                 ErrorText = "请输入有效的代理地址，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080";
-                return;
+                return Task.CompletedTask;
             }
-            overrideConfig = new ProxyConfig("custom", url);
+            proxy = new ProxyConfig("custom", url);
         }
 
-        _previousProxy = _shell.Context.ProxyOverride;
-        _shell.Context.ProxyOverride = overrideConfig;
-
-        _cts?.Dispose();
-        _cts = new CancellationTokenSource();
-        var token = _cts.Token;
-
-        foreach (var item in Items)
+        if (!_shell.Coordinator.TryStartBatch(_pendingElements, proxy, SelectedConcurrency))
         {
-            if (_batchItems.Any(b => ReferenceEquals(b.Element, item.Element))) item.Reset();
+            ErrorText = "已有更新任务正在进行，请先等待完成或取消";
         }
+        return Task.CompletedTask;
+    }
+
+    private static UpdateItemProgress Snapshot(UpdateItemProgress p) => new()
+    {
+        Element = p.Element,
+        State = p.State,
+        Fraction = p.Fraction,
+        BytesReceived = p.BytesReceived,
+        TotalBytes = p.TotalBytes,
+        BytesPerSecond = p.BytesPerSecond,
+        ErrorMessage = p.ErrorMessage,
+        Result = p.Result,
+    };
+
+    private static void RunOnUi(Action action)
+    {
+        if (Dispatcher.UIThread.CheckAccess()) action();
+        else Dispatcher.UIThread.Post(action);
+    }
+
+    private void OnBatchStarted(ActiveBatch batch)
+    {
+        RunOnUi(() => ApplyBatchStarted(batch));
+    }
+
+    private void ApplyBatchStarted(ActiveBatch batch)
+    {
+        _currentBatch = batch;
+        var sameElements = Items.Count == batch.Elements.Count &&
+                           batch.Elements.All(el => Items.Any(i => ReferenceEquals(i.Element, el)));
+        if (!sameElements)
+        {
+            Items.Clear();
+            var provider = _shell.Context.Provider;
+            foreach (var element in batch.Elements)
+            {
+                var app = new AppItemViewModel(element);
+                app.LoadIcon(provider);
+                Items.Add(new UpdateQueueItemViewModel(app));
+            }
+        }
+
+        _latest.Clear();
+        foreach (var progress in batch.ProgressItems)
+        {
+            var snapshot = Snapshot(progress);
+            var item = Items.FirstOrDefault(i => ReferenceEquals(i.Element, snapshot.Element));
+            item?.Apply(snapshot);
+            _latest[snapshot.Element] = snapshot;
+        }
+
         IsPrepared = false;
         IsRunning = true;
         IsFinished = false;
@@ -232,37 +280,34 @@ public partial class UpdateQueueViewModel : PageViewModel
         ShowDoneButton = false;
         ShowRetryButton = false;
         TotalProgress = 0;
+        DoneSummary = "";
+        ErrorText = batch.Error ?? "";
+        HasItems = Items.Count > 0;
         HeaderText = $"正在更新 {Items.Count} 个应用";
         CountsText = AwardCounts();
         SpeedText = "";
         BytesText = "";
-        _runner = new BatchUpdateRunner(_shell.Context, _shell.Context.Provider);
-        var runner = _runner;
-        var concurrency = SelectedConcurrency;
         _shell.SetStatus("正在更新应用...");
-
-        try
-        {
-            await runner.RunAsync(_batchItems, concurrency, OnItemUpdateWithCache, token);
-        }
-        catch (Exception ex)
-        {
-            Log.Error("Batch update failed", ex);
-            ErrorText = ex.Message;
-        }
-        finally
-        {
-            Dispatcher.UIThread.Post(FinishBatch);
-        }
+        Recalculate();
     }
 
-    private void OnItemUpdate(UpdateItemProgress progress)
+    private void OnBatchItemProgressChanged(UpdateItemProgress progress)
     {
-        Dispatcher.UIThread.Post(() =>
+        RunOnUi(() =>
         {
             var item = Items.FirstOrDefault(i => ReferenceEquals(i.Element, progress.Element));
             item?.Apply(progress);
+            _latest[progress.Element] = progress;
             Recalculate();
+        });
+    }
+
+    private void OnBatchCompleted(ActiveBatch batch)
+    {
+        RunOnUi(() =>
+        {
+            if (!ReferenceEquals(batch, _currentBatch)) return;
+            FinishBatch(batch);
         });
     }
 
@@ -291,26 +336,21 @@ public partial class UpdateQueueViewModel : PageViewModel
         double speed = 0;
         foreach (var item in Items)
         {
-            var progress = _latest.TryGetValue(item.Element, out var p) ? p : null;
-            double fraction;
-            if (progress is not null)
+            if (!_latest.TryGetValue(item.Element, out var progress))
             {
-                fraction = progress.State switch
-                {
-                    UpdateItemState.Done or UpdateItemState.Failed => 1,
-                    UpdateItemState.Downloading => progress.Fraction,
-                    UpdateItemState.Installing => 1,
-                    _ => 0,
-                };
-                received += progress.BytesReceived;
-                total += progress.TotalBytes;
-                if (progress.State == UpdateItemState.Downloading) speed += progress.BytesPerSecond;
+                sum += 0;
+                continue;
             }
-            else
+            sum += progress.State switch
             {
-                fraction = 0;
-            }
-            sum += fraction;
+                UpdateItemState.Done or UpdateItemState.Failed => 1,
+                UpdateItemState.Downloading => progress.Fraction,
+                UpdateItemState.Installing => 1,
+                _ => 0,
+            };
+            received += progress.BytesReceived;
+            total += progress.TotalBytes;
+            if (progress.State == UpdateItemState.Downloading) speed += progress.BytesPerSecond;
         }
 
         TotalProgress = Math.Clamp(sum / Items.Count, 0, 1);
@@ -319,15 +359,7 @@ public partial class UpdateQueueViewModel : PageViewModel
         BytesText = total > 0 ? $"{UiFormat.Size(received)} / {UiFormat.Size(total)}" : (received > 0 ? UiFormat.Size(received) : "");
     }
 
-    private readonly Dictionary<AppImageElement, UpdateItemProgress> _latest = new();
-
-    private void OnItemUpdateWithCache(UpdateItemProgress progress)
-    {
-        _latest[progress.Element] = progress;
-        OnItemUpdate(progress);
-    }
-
-    private void FinishBatch()
+    private void FinishBatch(ActiveBatch batch)
     {
         IsRunning = false;
         CanCancel = false;
@@ -343,7 +375,7 @@ public partial class UpdateQueueViewModel : PageViewModel
         DoneSummary = $"成功 {done} 个，失败 {failed} 个，取消 {cancelled} 个";
         CountsText = AwardCounts();
         SpeedText = "";
-        _shell.Context.ProxyOverride = _previousProxy;
+        if (!string.IsNullOrEmpty(batch.Error)) ErrorText = batch.Error;
         _shell.SetStatus(DoneSummary);
         _ = _shell.Installed.RefreshAsync();
     }
@@ -359,28 +391,21 @@ public partial class UpdateQueueViewModel : PageViewModel
         if (!IsRunning) return;
         CanCancel = false;
         ErrorText = "";
-        _cts?.Cancel();
-        try { _runner?.CancelAll(); } catch { /* ignore */ }
+        _shell.Coordinator.CancelBatch();
         HeaderText = "正在取消更新...";
     }
 
-    public async Task RetryFailedAsync()
+    public Task RetryFailedAsync()
     {
-        if (IsRunning) return;
-        var failedElements = Items.Where(i => i.State == UpdateItemState.Failed).Select(i => i.Element).ToHashSet();
-        if (failedElements.Count == 0) return;
-        var retryItems = new List<BatchUpdateItem>();
-        foreach (var old in _batchItems)
-        {
-            if (!failedElements.Contains(old.Element)) continue;
-            var manager = UpdateManagerChecker.CheckUrlForApp(_shell.Context, old.Element);
-            if (manager is not null) retryItems.Add(new BatchUpdateItem(old.Element, manager));
-        }
-        if (retryItems.Count == 0) return;
-        foreach (var item in Items)
-            if (item.State == UpdateItemState.Failed) item.Reset();
-        foreach (var old in _batchItems) _latest.Remove(old.Element);
-        _batchItems = retryItems;
-        await StartAsync();
+        if (IsRunning || _shell.Coordinator.IsBatchRunning) return Task.CompletedTask;
+        var failedElements = Items.Where(i => i.State == UpdateItemState.Failed).Select(i => i.Element).ToList();
+        if (failedElements.Count == 0) return Task.CompletedTask;
+        var last = _shell.Coordinator.ActiveBatch;
+        var proxy = last?.Proxy ?? _shell.Context.EffectiveProxy;
+        var concurrency = last?.Concurrency ?? SelectedConcurrency;
+        _pendingElements = failedElements;
+        if (!_shell.Coordinator.TryStartBatch(failedElements, proxy, concurrency))
+            ErrorText = "已有更新任务正在进行，请先等待完成或取消";
+        return Task.CompletedTask;
     }
 }

@@ -9,12 +9,29 @@ namespace AppImageManage.App.Views;
 public partial class MainWindow : Window
 {
     private bool _appliedMinimal;
+    private bool _forceClose;
 
     public MainWindow()
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
         AddHandler(KeyDownEvent, OnWindowKeyDown);
+        Closing += OnWindowClosing;
+    }
+
+    private async void OnWindowClosing(object? sender, WindowClosingEventArgs e)
+    {
+        var vm = Vm;
+        if (_forceClose || vm is null || !vm.Coordinator.HasActiveWork) return;
+        e.Cancel = true;
+        var confirm = await Dialogs.ConfirmAsync(
+            "确认退出",
+            "当前有正在进行的更新或检查任务，退出将取消这些任务。",
+            "退出并取消", "继续任务", destructive: true);
+        if (!confirm) return;
+        _forceClose = true;
+        vm.Coordinator.CancelAll();
+        Close();
     }
 
     private MainWindowViewModel? Vm => DataContext as MainWindowViewModel;

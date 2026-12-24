@@ -1,6 +1,7 @@
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using CommunityToolkit.Mvvm.ComponentModel;
+using AppImageManage.App.Services;
 using AppImageManage.Core;
 using AppImageManage.Core.Models;
 using AppImageManage.Core.Services;
@@ -17,6 +18,7 @@ public enum NavSection
 public partial class MainWindowViewModel : ObservableObject
 {
     public CoreContext Context { get; }
+    public UpdateCoordinator Coordinator { get; }
     public AppItemViewModel? LastDetailsItem { get; private set; }
 
     [ObservableProperty] private PageViewModel? _currentPage;
@@ -55,6 +57,7 @@ public partial class MainWindowViewModel : ObservableObject
             AppLogo = null;
         }
 
+        Coordinator = new UpdateCoordinator(context);
         Installed = new InstalledViewModel(this);
         UpdateQueue = new UpdateQueueViewModel(this);
         Settings = new SettingsViewModel(this);
@@ -82,6 +85,11 @@ public partial class MainWindowViewModel : ObservableObject
         CurrentPage = UpdateQueue;
     }
 
+    public void OpenUpdateQueueView()
+    {
+        NavigateUpdates();
+    }
+
     public void NavigateSettings()
     {
         IsMinimalChrome = false;
@@ -104,11 +112,11 @@ public partial class MainWindowViewModel : ObservableObject
         OpenDetails(item.Element, false, Installed);
     }
 
-    public void OpenUpdateQueue(IReadOnlyList<BatchUpdateItem> items)
+    public void OpenUpdateQueue(IReadOnlyList<AppImageElement> elements)
     {
         IsMinimalChrome = false;
         ActiveSection = NavSection.Updates;
-        UpdateQueue.Prepare(items);
+        UpdateQueue.Prepare(elements);
         CurrentPage = UpdateQueue;
     }
 

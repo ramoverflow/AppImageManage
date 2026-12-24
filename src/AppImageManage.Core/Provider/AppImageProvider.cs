@@ -30,7 +30,7 @@ public sealed class AppImageProvider
 
     private readonly CoreContext _ctx;
     private readonly AppPaths _paths;
-    private readonly object _installGate = new();
+    private static readonly object InstallGate = new();
 
     public AppImageProvider(CoreContext ctx)
     {
@@ -98,7 +98,7 @@ public sealed class AppImageProvider
         if (!Directory.Exists(UserDesktopFilesPath)) return output;
 
         var defaultFolder = DefaultDestinationPath();
-        var manageOutside = _ctx.Settings.Current.ManageFilesOutsideDefaultFolder;
+        var manageOutside = _ctx.EffectiveSettings.ManageFilesOutsideDefaultFolder;
 
         foreach (var desktopPath in Directory.EnumerateFiles(UserDesktopFilesPath))
         {
@@ -616,7 +616,7 @@ public sealed class AppImageProvider
 
     public AppImageElement InstallFile(AppImageElement el)
     {
-        lock (_installGate)
+        lock (InstallGate)
         {
             return InstallFileCore(el);
         }
@@ -626,7 +626,7 @@ public sealed class AppImageProvider
     {
         Log.Info("Installing appimage: " + el.FilePath);
         el.InstalledStatus = InstalledStatus.Installing;
-        var settings = _ctx.Settings.Current;
+        var settings = _ctx.EffectiveSettings;
 
         ExtractedAppImage extracted;
         try
@@ -1179,7 +1179,7 @@ public sealed class AppImageProvider
         Directory.CreateDirectory(destPath);
         Log.Debug($"Created temporary folder at {destPath}");
 
-        var settings = _ctx.Settings.Current;
+        var settings = _ctx.EffectiveSettings;
         var blockUnsafe = settings.BlockUnsafeExtractor;
         var useAppImageExtract = false;
         var useUnsquashfs = false;
@@ -1321,7 +1321,7 @@ public sealed class AppImageProvider
     }
 
     public string DefaultDestinationPath() =>
-        _paths.ExpandHome(_ctx.Settings.Current.AppImagesDefaultFolder);
+        _paths.ExpandHome(_ctx.EffectiveSettings.AppImagesDefaultFolder);
 
     public string GetAppVersion(ExtractedAppImage? extracted, DesktopEntry? desktopEntry = null, bool returnHash = true)
     {

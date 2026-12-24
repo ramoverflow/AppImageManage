@@ -21,7 +21,7 @@ public partial class AppDetailsViewModel : PageViewModel
     private bool _initializing;
     private UpdateManager? _updateManager;
     private CancellationTokenSource? _checkCts;
-    private CancellationTokenSource? _updateCts;
+    private AppImageElement? _updatingElement;
     private string? _embeddedUrl;
 
     public AppImageElement Element { get; private set; }
@@ -353,6 +353,7 @@ public partial class AppDetailsViewModel : PageViewModel
         if (option?.ManagerType is null)
         {
             _shell.Context.Config.DeleteAppUpdateConfig(Element);
+            _shell.Coordinator.Invalidate(Element);
             _updateManager = null;
             ShowUpdateButton = false;
             UpdateStatusText = "已移除自定义更新源";
@@ -379,6 +380,7 @@ public partial class AppDetailsViewModel : PageViewModel
         }
 
         _shell.Context.Config.SetAppUpdateConfig(Element, manager.Name, values);
+        _shell.Coordinator.Invalidate(Element);
         _updateManager = manager;
         _shell.SetStatus("已保存更新源配置");
         UpdateStatusText = "已保存，正在检查更新...";
@@ -532,6 +534,7 @@ public partial class AppDetailsViewModel : PageViewModel
         if (!string.IsNullOrEmpty(iconPath)) Icon = IconService.Load(iconPath);
         UpdateUiFromElement(preservePills: false, appType: appType);
         BuildEnvVars();
+        _shell.Coordinator.Invalidate(Element);
         if (!_minimal)
         {
             Website = _shell.Context.Config.GetAppConfig(Element.FilePath).GetValueOrDefault("website") ?? "";
@@ -551,6 +554,7 @@ public partial class AppDetailsViewModel : PageViewModel
             var provider = _shell.Context.Provider;
             var element = Element;
             await Task.Run(() => provider.Uninstall(element));
+            _shell.Coordinator.Invalidate(element);
             _shell.SetStatus($"{element.Name} 已移除");
             _shell.NavigateInstalled();
         }
@@ -613,6 +617,12 @@ public partial class AppDetailsViewModel : PageViewModel
     public async Task StartUpdateAsync()
     {
         if (IsUpdating) return;
+        var coordinator = _shell.Coordinator;
+        if (coordinator.IsBatchRunning)
+        {
+            Dialogs.ShowMessage("更新任务正在进行", "已有更新任务正在后台执行，请在“更新中心”查看进度或取消当前任务。");
+            return;
+        }
         var manager = _updateManager;
         if (manager is null) return;
 
@@ -624,9 +634,10 @@ public partial class AppDetailsViewModel : PageViewModel
             return;
         }
 
-        _updateCts?.Cancel();
-        var cts = new CancellationTokenSource();
-        _updateCts = cts;
+        _updatingElement = element;
+        coordinator.BatchItemProgressChanged += OnCoordinatorItemProgress;
+        coordinator.BatchCompleted += OnCoordinatorBatchCompleted;
+
         IsUpdating = true;
         IsWorking = true;
         ShowUpdateButton = true;
@@ -639,52 +650,62 @@ public partial class AppDetailsViewModel : PageViewModel
         SecondaryEnabled = false;
         StatusLine = "正在更新...";
 
-        try
+        if (!coordinator.TryStartSingle(element))
         {
-            await Task.Run(async () =>
-            {
-                try
-                {
-                    var downloaded = await manager.DownloadAsync(p =>
-                    {
-                        Dispatcher.UIThread.Post(() =>
-                        {
-                            if (cts.IsCancellationRequested) return;
-                            UpdateProgress = p.Fraction;
-                            UpdateProgressText = FormatDownloadProgress(p);
-                        });
-                    }, cts.Token);
-
-                    Dispatcher.UIThread.Post(() =>
-                    {
-                        UpdateProgress = 1;
-                        UpdateProgressText = "正在安装更新...";
-                    });
-
-                    var result = provider.InstallDownloadedUpdate(element, downloaded.FilePath);
-                    manager.Cleanup();
-                    Dispatcher.UIThread.Post(() => FinishUpdateSuccess(result));
-                }
-                catch (DownloadInterruptedException)
-                {
-                    manager.Cleanup();
-                    Dispatcher.UIThread.Post(() => FinishUpdateCancelled());
-                }
-                catch (OperationCanceledException)
-                {
-                    manager.Cleanup();
-                    Dispatcher.UIThread.Post(() => FinishUpdateCancelled());
-                }
-                catch (Exception ex)
-                {
-                    manager.Cleanup();
-                    Dispatcher.UIThread.Post(() => FinishUpdateFailed(ex));
-                }
-            });
+            UnsubscribeCoordinator();
+            _updatingElement = null;
+            FinishUpdateFailedMessage("已有更新任务正在进行，请稍后重试");
         }
-        catch (Exception ex)
+    }
+
+    private void UnsubscribeCoordinator()
+    {
+        var coordinator = _shell.Coordinator;
+        coordinator.BatchItemProgressChanged -= OnCoordinatorItemProgress;
+        coordinator.BatchCompleted -= OnCoordinatorBatchCompleted;
+    }
+
+    private void OnCoordinatorItemProgress(UpdateItemProgress progress)
+    {
+        if (!IsUpdating || _updatingElement is null || !ReferenceEquals(progress.Element, _updatingElement)) return;
+        if (progress.State == UpdateItemState.Downloading)
         {
-            FinishUpdateFailed(ex);
+            UpdateProgress = progress.Fraction;
+            UpdateProgressText = FormatDownloadProgress(new DownloadProgress(
+                progress.BytesReceived, progress.TotalBytes, progress.BytesPerSecond));
+        }
+        else if (progress.State == UpdateItemState.Installing)
+        {
+            UpdateProgress = 1;
+            UpdateProgressText = "正在安装更新...";
+        }
+    }
+
+    private void OnCoordinatorBatchCompleted(ActiveBatch batch)
+    {
+        var element = _updatingElement;
+        if (element is null || !batch.Elements.Any(e => ReferenceEquals(e, element))) return;
+        var progress = batch.FindProgress(element);
+        UnsubscribeCoordinator();
+        _updatingElement = null;
+
+        if (progress is null)
+        {
+            FinishUpdateFailedMessage("更新失败：未找到更新任务状态");
+            return;
+        }
+
+        switch (progress.State)
+        {
+            case UpdateItemState.Done when progress.Result is not null:
+                FinishUpdateSuccess(progress.Result);
+                break;
+            case UpdateItemState.Failed:
+                FinishUpdateFailedMessage(progress.ErrorMessage ?? "未知错误");
+                break;
+            default:
+                FinishUpdateCancelled();
+                break;
         }
     }
 
@@ -730,7 +751,7 @@ public partial class AppDetailsViewModel : PageViewModel
         SecondaryEnabled = !(Element.DesktopEntry?.Terminal == true);
     }
 
-    private void FinishUpdateFailed(Exception ex)
+    private void FinishUpdateFailedMessage(string message)
     {
         IsUpdating = false;
         IsWorking = false;
@@ -738,17 +759,19 @@ public partial class AppDetailsViewModel : PageViewModel
         UpdateButtonText = "更新";
         UpdateButtonEnabled = true;
         UpdateStatusText = "更新失败";
-        StatusLine = "更新失败: " + ex.Message;
+        StatusLine = "更新失败: " + message;
         PrimaryEnabled = true;
         SecondaryEnabled = !(Element.DesktopEntry?.Terminal == true);
-        Dialogs.ShowMessage("更新失败", ex is InternalError ie ? ie.UserMessage : ex.Message);
+        if (ReferenceEquals(_shell.CurrentPage, this))
+            Dialogs.ShowMessage("更新失败", message);
+        else
+            Log.Warn($"{Name} 更新失败: {message}");
     }
 
     public void CancelUpdate()
     {
         if (!IsUpdating) return;
-        _updateCts?.Cancel();
-        try { _updateManager?.CancelDownload(); } catch { /* ignore */ }
+        _shell.Coordinator.CancelBatch();
         StatusLine = "正在取消更新...";
     }
 
@@ -766,6 +789,7 @@ public partial class AppDetailsViewModel : PageViewModel
             if (!string.IsNullOrEmpty(iconPath)) Icon = IconService.Load(iconPath);
             UpdateUiFromElement(preservePills: false, appType: provider.GetAppImageType(element));
             BuildEnvVars();
+            _shell.Coordinator.Invalidate(Element);
             InitManagerSelection();
             StatusLine = "元数据已刷新";
             _shell.SetStatus("元数据已刷新");

@@ -44,6 +44,7 @@ internal static class Program
         TestUpdaterHelpers();
         TestProxyConfig();
         TestElfHelpers();
+        TestOperationContext();
         TestEndToEndInstall();
         Console.WriteLine($"\n{_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
@@ -235,6 +236,62 @@ internal static class Program
             dir = Directory.GetParent(dir)?.FullName;
         }
         return null;
+    }
+
+    private static void TestOperationContext()
+    {
+        Console.WriteLine("Operation context snapshot");
+        var oldHome = Environment.GetEnvironmentVariable("HOME");
+        var oldXdgConfig = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+        var oldXdgData = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+        var oldXdgState = Environment.GetEnvironmentVariable("XDG_STATE_HOME");
+        var oldXdgCache = Environment.GetEnvironmentVariable("XDG_CACHE_HOME");
+        var tempRoot = Path.Combine(Path.GetTempPath(), "appimagemanage-ctx-" + AppPaths.RandomString());
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            Environment.SetEnvironmentVariable("HOME", tempRoot);
+            Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", null);
+            Environment.SetEnvironmentVariable("XDG_DATA_HOME", null);
+            Environment.SetEnvironmentVariable("XDG_STATE_HOME", null);
+            Environment.SetEnvironmentVariable("XDG_CACHE_HOME", null);
+
+            var ctx = new CoreContext();
+            var snapshot = ctx.Settings.Current.Clone();
+            snapshot.AppImagesDefaultFolder = "/tmp/snapshot-apps";
+            snapshot.MoveAppImageOnIntegration = false;
+            snapshot.BlockUnsafeExtractor = false;
+            const string proxyUrl = "socks5://127.0.0.1:1080";
+            var fork = ctx.ForkForOperation(new ProxyConfig("custom", proxyUrl), snapshot);
+
+            Eq(fork.EffectiveSettings.AppImagesDefaultFolder, "/tmp/snapshot-apps", "fork uses settings snapshot folder");
+            Eq(fork.EffectiveSettings.MoveAppImageOnIntegration, false, "fork uses settings snapshot move flag");
+            Eq(fork.EffectiveSettings.BlockUnsafeExtractor, false, "fork uses settings snapshot security flag");
+            Check(ctx.EffectiveSettings.AppImagesDefaultFolder != "/tmp/snapshot-apps", "parent settings unchanged by snapshot");
+            Check(ctx.EffectiveSettings.BlockUnsafeExtractor, "parent security setting unchanged");
+            Check(fork.EffectiveProxy.IsCustom && fork.EffectiveProxy.Url == proxyUrl, "fork uses explicit proxy");
+            Check(!ctx.EffectiveProxy.IsCustom, "parent proxy unchanged");
+            Eq(fork.TmpDir, ctx.TmpDir, "fork shares temp directory");
+            Eq(fork.ExtractionFolder, ctx.ExtractionFolder, "fork shares extraction folder");
+            Eq(fork.DownloadFolder, ctx.DownloadFolder, "fork shares download folder");
+            Check(!ReferenceEquals(fork.Provider, ctx.Provider), "fork has provider bound to snapshot");
+
+            // Mutating the live settings store must not affect the forked snapshot.
+            ctx.Settings.Update(s => s.AppImagesDefaultFolder = "/tmp/live-change");
+            Eq(fork.EffectiveSettings.AppImagesDefaultFolder, "/tmp/snapshot-apps", "snapshot isolated from live settings");
+            Check(ctx.EffectiveSettings.AppImagesDefaultFolder == "/tmp/live-change", "live settings updated");
+
+            ctx.CleanupTmp();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("HOME", oldHome);
+            Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", oldXdgConfig);
+            Environment.SetEnvironmentVariable("XDG_DATA_HOME", oldXdgData);
+            Environment.SetEnvironmentVariable("XDG_STATE_HOME", oldXdgState);
+            Environment.SetEnvironmentVariable("XDG_CACHE_HOME", oldXdgCache);
+            try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true); } catch { }
+        }
     }
 
     private static void TestEndToEndInstall()

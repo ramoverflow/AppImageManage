@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
+using AppImageManage.App.Services;
 using AppImageManage.Core.Models;
 using AppImageManage.Core.Services;
 using AppImageManage.Core.Update;
@@ -11,8 +12,7 @@ public partial class InstalledViewModel : PageViewModel
 {
     private readonly MainWindowViewModel _shell;
     private readonly List<AppItemViewModel> _all = new();
-    private readonly HashSet<AppImageElement> _updateAvailable = new();
-    private CancellationTokenSource? _checkCts;
+    private bool _refreshPending;
 
     public ObservableCollection<AppItemViewModel> Apps { get; } = new();
 
@@ -30,6 +30,7 @@ public partial class InstalledViewModel : PageViewModel
     public InstalledViewModel(MainWindowViewModel shell)
     {
         _shell = shell;
+        _shell.Coordinator.CheckStateChanged += OnCheckStateChanged;
     }
 
     partial void OnFilterTextChanged(string value) => ApplyFilter();
@@ -39,24 +40,71 @@ public partial class InstalledViewModel : PageViewModel
         _shell.OpenItemDetails(item);
     }
 
+    /// <summary>Re-applies coordinator state without cancelling checks or dropping results.</summary>
     public void Refresh()
     {
-        _checkCts?.Cancel();
-        IsChecking = false;
-        CheckButtonText = "检查更新";
-        UpdateAllVisible = false;
-        _updateAvailable.Clear();
+        SyncFromCoordinator();
+    }
+
+    private void OnCheckStateChanged()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            SyncFromCoordinator();
+            var coordinator = _shell.Coordinator;
+            if (coordinator.IsBatchRunning) return;
+            switch (coordinator.CheckPhase)
+            {
+                case CheckPhase.Checking:
+                    _shell.SetStatus("正在检查更新...");
+                    break;
+                case CheckPhase.Completed:
+                    _shell.SetStatus(coordinator.HasUpdates
+                        ? $"发现 {coordinator.AvailableCount} 个可用更新"
+                        : "所有应用均为最新版本");
+                    break;
+                case CheckPhase.Offline:
+                    _shell.SetStatus("无网络连接，无法检查更新");
+                    break;
+                case CheckPhase.Failed:
+                    _shell.SetStatus("检查更新失败: " + (coordinator.CheckError ?? "未知错误"));
+                    break;
+            }
+        });
+    }
+
+    public void SyncFromCoordinator()
+    {
+        var coordinator = _shell.Coordinator;
+        if (_all.Count > 0)
+            coordinator.PruneResults(_all.Select(a => a.Element).ToList());
+        foreach (var item in _all)
+            item.SetUpdateAvailable(coordinator.IsUpdateAvailable(item.Element));
+
+        IsChecking = coordinator.IsChecking && _all.Count > 0;
+        CheckButtonText = coordinator.CheckButtonText;
+        UpdateAllVisible = coordinator.HasUpdates && _all.Count > 0;
+        UpdateAllText = coordinator.HasUpdates && _all.Count > 0
+            ? $"更新全部 ({ItemsAvailableCount()})"
+            : "更新全部";
+        UpdateSummary();
+    }
+
+    private int ItemsAvailableCount()
+    {
+        var coordinator = _shell.Coordinator;
+        return _all.Count(a => coordinator.IsUpdateAvailable(a.Element));
     }
 
     public async Task RefreshAsync()
     {
-        if (IsRefreshing) return;
-        IsRefreshing = true;
-        _checkCts?.Cancel();
-        IsChecking = false;
-        CheckButtonText = "检查更新";
-        UpdateAllVisible = false;
+        if (IsRefreshing)
+        {
+            _refreshPending = true;
+            return;
+        }
 
+        IsRefreshing = true;
         try
         {
             var provider = _shell.Context.Provider;
@@ -64,7 +112,6 @@ public partial class InstalledViewModel : PageViewModel
             installed.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
 
             _all.Clear();
-            _updateAvailable.Clear();
             foreach (var el in installed)
             {
                 var vm = new AppItemViewModel(el);
@@ -72,9 +119,11 @@ public partial class InstalledViewModel : PageViewModel
                 vm.LoadIcon(provider);
             }
 
+            _shell.Coordinator.PruneResults(installed);
             ApplyFilter();
-            UpdateSummary();
-            _shell.SetStatus($"已加载 {_all.Count} 个已安装应用");
+            SyncFromCoordinator();
+            if (!_shell.Coordinator.IsBatchRunning)
+                _shell.SetStatus($"已加载 {_all.Count} 个已安装应用");
         }
         catch (Exception ex)
         {
@@ -84,6 +133,11 @@ public partial class InstalledViewModel : PageViewModel
         finally
         {
             IsRefreshing = false;
+            if (_refreshPending)
+            {
+                _refreshPending = false;
+                _ = RefreshAsync();
+            }
         }
     }
 
@@ -122,109 +176,31 @@ public partial class InstalledViewModel : PageViewModel
             SummaryText = "尚无已安装应用";
             return;
         }
-        var updates = _all.Count(a => a.UpdateAvailable);
+        var updates = ItemsAvailableCount();
         SummaryText = updates > 0
             ? $"共 {_all.Count} 个应用 · {updates} 个可更新"
             : $"共 {_all.Count} 个应用";
     }
 
-    public async Task CheckUpdatesAsync()
+    public void CheckUpdatesAsync()
     {
-        if (IsChecking) return;
-        if (_all.Count == 0) return;
-
-        _checkCts?.Cancel();
-        var cts = new CancellationTokenSource();
-        _checkCts = cts;
-
-        IsChecking = true;
-        CheckButtonText = "正在检查更新...";
-        UpdateAllVisible = false;
-        _updateAvailable.Clear();
-        foreach (var item in _all) item.SetUpdateAvailable(false);
-        UpdateSummary();
-        _shell.SetStatus("正在检查更新...");
-
-        var context = _shell.Context;
+        if (_all.Count == 0 || _shell.Coordinator.IsChecking) return;
         var elements = _all.Select(a => a.Element).ToList();
-        var availableCount = 0;
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                var online = await HttpNetwork.CheckInternetAsync(context.EffectiveProxy, cts.Token);
-                if (!online)
-                {
-                    Dispatcher.UIThread.Post(() =>
-                    {
-                        if (cts.IsCancellationRequested) return;
-                        IsChecking = false;
-                        CheckButtonText = "无网络连接";
-                        _shell.SetStatus("无网络连接，无法检查更新");
-                    });
-                    return;
-                }
-
-                await UpdateCheckerService.CheckUpdatesAsync(context, elements, result =>
-                {
-                    if (result.UpdateAvailable != true) return;
-                    var count = Interlocked.Increment(ref availableCount);
-                    Dispatcher.UIThread.Post(() =>
-                    {
-                        if (cts.IsCancellationRequested) return;
-                        var item = _all.FirstOrDefault(a => ReferenceEquals(a.Element, result.Element));
-                        item?.SetUpdateAvailable(true);
-                        _updateAvailable.Add(result.Element);
-                        UpdateAllVisible = true;
-                        UpdateSummary();
-                    });
-                }, 4, cts.Token);
-
-                Dispatcher.UIThread.Post(() =>
-                {
-                    if (cts.IsCancellationRequested) return;
-                    IsChecking = false;
-                    if (availableCount > 0)
-                    {
-                        CheckButtonText = $"发现 {availableCount} 个更新";
-                        UpdateAllVisible = true;
-                        UpdateAllText = $"更新全部 ({availableCount})";
-                        _shell.SetStatus($"发现 {availableCount} 个可用更新");
-                    }
-                    else
-                    {
-                        CheckButtonText = "未发现更新";
-                        UpdateAllVisible = false;
-                        _shell.SetStatus("所有应用均为最新版本");
-                    }
-                    UpdateSummary();
-                });
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (Exception ex)
-            {
-                Log.Error("Check updates failed", ex);
-                Dispatcher.UIThread.Post(() =>
-                {
-                    if (cts.IsCancellationRequested) return;
-                    IsChecking = false;
-                    CheckButtonText = "检查更新";
-                    _shell.SetStatus("检查更新失败: " + ex.Message);
-                });
-            }
-        }, CancellationToken.None);
+        _shell.Coordinator.StartCheck(elements);
     }
 
     public async Task UpdateAllAsync()
     {
-        // Use both the item badge and the element set recorded during the last update check.
-        // This keeps "Update all" consistent with the "N updates available" count even if the
-        // visible list was rebuilt or filtered in the meantime.
+        var coordinator = _shell.Coordinator;
+        if (coordinator.IsBatchRunning)
+        {
+            _shell.OpenUpdateQueueView();
+            Dialogs.ShowMessage("更新任务正在进行", "已有更新任务正在后台执行，请在“更新中心”查看进度或取消当前任务。");
+            return;
+        }
+
         var candidates = _all
-            .Where(a => a.UpdateAvailable || _updateAvailable.Contains(a.Element))
+            .Where(a => a.UpdateAvailable || coordinator.IsUpdateAvailable(a.Element))
             .Select(a => a.Element)
             .Distinct()
             .ToList();
@@ -236,33 +212,33 @@ public partial class InstalledViewModel : PageViewModel
 
         var context = _shell.Context;
         _shell.SetStatus("正在准备更新...");
-        List<BatchUpdateItem> items;
+        List<AppImageElement> ready;
         List<string> running;
         List<string> invalid;
         try
         {
-            (items, running, invalid) = await Task.Run(() =>
-        {
-            var ready = new List<BatchUpdateItem>();
-            var skippedRunning = new List<string>();
-            var invalidApps = new List<string>();
-            foreach (var el in candidates)
+            (ready, running, invalid) = await Task.Run(() =>
             {
-                var manager = UpdateManagerChecker.CheckUrlForApp(context, el);
-                if (manager is null)
+                var readyElements = new List<AppImageElement>();
+                var skippedRunning = new List<string>();
+                var invalidApps = new List<string>();
+                foreach (var el in candidates)
                 {
-                    invalidApps.Add(el.Name);
-                    continue;
+                    var manager = UpdateManagerChecker.CheckUrlForApp(context, el);
+                    if (manager is null)
+                    {
+                        invalidApps.Add(el.Name);
+                        continue;
+                    }
+                    if (context.Provider.IsAppRunning(el))
+                    {
+                        skippedRunning.Add(el.Name);
+                        continue;
+                    }
+                    readyElements.Add(el);
                 }
-                if (context.Provider.IsAppRunning(el))
-                {
-                    skippedRunning.Add(el.Name);
-                    continue;
-                }
-                ready.Add(new BatchUpdateItem(el, manager));
-            }
-            return (ready, skippedRunning, invalidApps);
-        });
+                return (readyElements, skippedRunning, invalidApps);
+            });
         }
         catch (Exception ex)
         {
@@ -272,9 +248,9 @@ public partial class InstalledViewModel : PageViewModel
             return;
         }
 
-        Log.Info($"Update all: candidates={candidates.Count}, ready={items.Count}, running={running.Count}, invalid={invalid.Count}");
+        Log.Info($"Update all: candidates={candidates.Count}, ready={ready.Count}, running={running.Count}, invalid={invalid.Count}");
 
-        if (items.Count == 0)
+        if (ready.Count == 0)
         {
             if (running.Count > 0)
             {
@@ -295,11 +271,11 @@ public partial class InstalledViewModel : PageViewModel
             return;
         }
 
-        _shell.OpenUpdateQueue(items);
+        _shell.OpenUpdateQueue(ready);
         if (running.Count > 0)
         {
             var names = string.Join("、", running);
-            _shell.SetStatus($"已加入 {items.Count} 个更新；以下应用正在运行，已跳过：{names}");
+            _shell.SetStatus($"已加入 {ready.Count} 个更新；以下应用正在运行，已跳过：{names}");
             Dialogs.ShowMessage("部分应用正在运行",
                 $"以下正在运行的应用本次已跳过，请关闭后重新点击“更新全部”：\n\n{string.Join("\n", running.Select(n => "• " + n))}");
         }
