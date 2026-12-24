@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Text.RegularExpressions;
 using AppImageManage.Core.Config;
 using AppImageManage.Core.Models;
+using AppImageManage.Core.Security;
 using AppImageManage.Core.Services;
 using AppImageManage.Core.Util;
 
@@ -251,22 +252,34 @@ public static class UpdateManagerChecker
     {
         try
         {
+            // Managed ELF section reader: works without readelf(1), e.g. inside Flatpak/AppImage.
+            var strings = ElfUtil.ReadSectionStrings(el.FilePath, ".upd_info");
+            if (strings.Count > 0)
+            {
+                var joined = string.Join(' ', strings);
+                var gh = System.Text.RegularExpressions.Regex.Match(joined, @"gh-releases-zsync\|[^\s]+\.zsync");
+                if (gh.Success) return gh.Value.Trim();
+                var link = System.Text.RegularExpressions.Regex.Match(joined, @"zsync\|https?://[^\s]+");
+                if (link.Success) return link.Value.Trim();
+            }
+
+            // Optional fallback for unusual ELF layouts that the managed reader could not parse.
             if (ProcessRunner.FindOnPath("readelf") is null) return null;
             var result = ProcessRunner.Run(["readelf", "--string-dump=.upd_info", "--wide", el.FilePath], timeoutMs: 15000);
             var output = result.StdOut.Replace('\n', ' ') + " ";
 
             // gh-releases-zsync|owner|repo|latest|name.zsync
-            var gh = System.Text.RegularExpressions.Regex.Match(output, @"gh-releases-zsync\|.*(\.zsync)");
-            if (gh.Success) return gh.Value.Trim();
+            var ghFallback = System.Text.RegularExpressions.Regex.Match(output, @"gh-releases-zsync\|.*(\.zsync)");
+            if (ghFallback.Success) return ghFallback.Value.Trim();
 
             // zsync|https://...
-            var link = System.Text.RegularExpressions.Regex.Match(output, @"\szsync\|http(.*)\s");
-            if (link.Success) return link.Value.Trim();
+            var linkFallback = System.Text.RegularExpressions.Regex.Match(output, @"\szsync\|http(.*)\s");
+            if (linkFallback.Success) return linkFallback.Value.Trim();
             return null;
         }
         catch (Exception ex)
         {
-            Log.Debug("readelf embedded update info failed: " + ex.Message);
+            Log.Debug("Embedded update info detection failed: " + ex.Message);
             return null;
         }
     }

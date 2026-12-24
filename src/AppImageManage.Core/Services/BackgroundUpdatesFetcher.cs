@@ -34,13 +34,21 @@ public static class BackgroundUpdatesFetcher
                         "notify-send", content,
                         $"--action={openLabel}",
                         $"--expire-time={expireTime}",
-                    ], timeoutMs: 15000);
+                    ], host: true, timeoutMs: 15000);
                     var action = result.StdOut.Trim();
                     if (action == "0")
                     {
-                        var executable = ProcessRunner.FindOnPath("AppImageManage") ?? Environment.ProcessPath;
-                        if (!string.IsNullOrEmpty(executable))
-                            ProcessRunner.StartDetached([executable]);
+                        if (AppPaths.IsFlatpak)
+                        {
+                            var flatpakId = Environment.GetEnvironmentVariable("FLATPAK_ID") ?? AppPaths.AppId;
+                            ProcessRunner.StartDetached(["flatpak", "run", flatpakId]);
+                        }
+                        else
+                        {
+                            var executable = ProcessRunner.FindOnPath("AppImageManage") ?? Environment.ProcessPath;
+                            if (!string.IsNullOrEmpty(executable))
+                                ProcessRunner.StartDetached([executable]);
+                        }
                     }
                 }
             }

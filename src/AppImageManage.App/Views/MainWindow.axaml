@@ -48,7 +48,7 @@
 
         <StackPanel Grid.Row="2" Margin="8,16,8,2" Spacing="4">
           <Border Height="1" Background="{StaticResource Bg3}" Margin="0,0,0,10" />
-          <TextBlock Text="AppImageManage 4.6.2" Classes="dim" />
+          <TextBlock Text="AppImageManage 0.1-beta" Classes="dim" />
           <TextBlock Text=".NET 11 AOT · Avalonia" Classes="dim" />
           <TextBlock Text="管理 AppImage · 安全提取 · 多源更新" Classes="dim" TextWrapping="Wrap" />
         </StackPanel>

@@ -1,6 +1,7 @@
 using Avalonia;
 using AppImageManage.Core;
 using AppImageManage.Core.Services;
+using AppImageManage.App.Services;
 
 namespace AppImageManage.App;
 
@@ -33,6 +34,7 @@ public static class Program
         }
 
         StartupFiles = CollectGuiFiles(args);
+        NativeLibraryBootstrap.EnsureForGui(args);
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(Array.Empty<string>());
         ctx.CleanupTmp();
         return 0;

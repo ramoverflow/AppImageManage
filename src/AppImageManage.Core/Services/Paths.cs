@@ -12,12 +12,18 @@ public sealed class AppPaths
     public const string AppId = "io.github.appimagemanage";
     public const string AppName = "AppImageManage";
 
+    public static bool IsFlatpak => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FLATPAK_ID"));
+
     public string Home => Environment.GetEnvironmentVariable("HOME") is { Length: > 0 } h
         ? h
         : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
     public string ConfigHome => Xdg("XDG_CONFIG_HOME", Path.Combine(Home, ".config"));
-    public string DataHome => Xdg("XDG_DATA_HOME", Path.Combine(Home, ".local", "share"));
+    // Inside Flatpak XDG_DATA_HOME points into ~/.var/app/...; desktop entries, icons and the
+    // trash must live in the host's ~/.local/share so the host desktop environment sees them.
+    public string DataHome => IsFlatpak
+        ? Path.Combine(Home, ".local", "share")
+        : Xdg("XDG_DATA_HOME", Path.Combine(Home, ".local", "share"));
     public string StateHome => Xdg("XDG_STATE_HOME", Path.Combine(Home, ".local", "state"));
     public string CacheHome => Xdg("XDG_CACHE_HOME", Path.Combine(Home, ".cache"));
     public string RuntimeHome => Xdg("XDG_RUNTIME_DIR", "");

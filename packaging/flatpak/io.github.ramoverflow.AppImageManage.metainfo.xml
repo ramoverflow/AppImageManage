@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.ramoverflow.AppImageManage</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-MITNC-1.0</project_license>
+  <name>AppImageManage</name>
+  <summary>Manage AppImages with ease</summary>
+  <developer_name>AppImageManage contributors</developer_name>
+  <description>
+    <p>AppImageManage integrates AppImages into the desktop application menu, extracts metadata safely, manages updates from multiple sources with proxy support and concurrent downloads, and provides a modern Avalonia interface and CLI.</p>
+    <ul>
+      <li>Integrate AppImages with desktop entries and icons</li>
+      <li>Safe metadata extraction with dwarfs, 7-Zip and SquashFS tools</li>
+      <li>Updates from Static/zsync, GitHub, GitLab, Codeberg, Forgejo and FTP</li>
+      <li>Optional proxy, concurrent downloads and batch update queue</li>
+      <li>Detect running apps before install and offer to close them</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.ramoverflow.AppImageManage.desktop</launchable>
+  <url type="homepage">https://github.com/ramoverflow/AppImageManage</url>
+  <url type="bugtracker">https://github.com/ramoverflow/AppImageManage/issues</url>
+  <releases>
+    <release version="0.1-beta" date="2026-12-24">
+      <description>
+        <p>Initial beta release.</p>
+      </description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>AppImageManage</binary>
+  </provides>
+</component>

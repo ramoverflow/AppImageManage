@@ -5,7 +5,7 @@ namespace AppImageManage.Core.Services;
 
 public static class HttpNetwork
 {
-    public const string UserAgent = "AppImageManage/4.6.2 (Avalonia; AOT)";
+    public const string UserAgent = "AppImageManage/0.1-beta (Avalonia; AOT)";
 
     public static HttpClient CreateClient(ProxyConfig proxy)
     {

@@ -181,4 +181,29 @@ dotnet run --project tests/AppImageManage.Core.Tests/AppImageManage.Core.Tests.c
 
 桌面入口模板：`packaging/appimagemanage.desktop`（`Exec=AppImageManage %U`，`MimeType=application/vnd.appimage`）。
 
-> 发布后需保留同目录下的 `libSkiaSharp.so` 与 `libHarfBuzzSharp.so`。
+> `publish/AppImageManage` 已是内置原生库的单文件可执行程序：`libSkiaSharp.so` 与 `libHarfBuzzSharp.so` 以嵌入资源打包，首次启动时释放到缓存目录并通过 `LD_LIBRARY_PATH` 重新执行自身，因此不需要在可执行文件旁边附带任何 `.so` 文件（如目录中仍存在旧的 `.so`，程序会优先直接使用它们）。
+
+---
+
+## Flatpak 打包
+
+应用 ID：`io.github.ramoverflow.AppImageManage`  
+运行时：`org.freedesktop.Platform//26.08`
+
+```bash
+# 构建单文件 .flatpak 捆绑包（输出到 publish/AppImageManage-0.1-beta-x86_64.flatpak）
+./packaging/build-flatpak.sh
+
+# 安装并运行
+flatpak install --user --reinstall publish/AppImageManage-0.1-beta-x86_64.flatpak
+flatpak run io.github.ramoverflow.AppImageManage
+```
+
+Flatpak 包内容：
+
+- `/app/bin/AppImageManage`：单文件 NativeAOT 可执行程序（内置 SkiaSharp / HarfBuzzSharp）
+- `/app/bin/7zz`、`/app/bin/dwarfsextract`、`/app/bin/dwarfsck`：内置安全元数据提取工具
+- 桌面入口、图标、AppStream 元数据、协议与 7-Zip 许可文件
+
+Flatpak 沙箱权限：`--filesystem=host`、`--filesystem=/tmp`、`--share=network`、`--socket=wayland`、`--socket=x11`、`--device=dri`、`--talk-name=org.freedesktop.Flatpak`。  
+在 Flatpak 中桌面入口、图标与回收站写入宿主 `~/.local/share`，配置、日志与缓存保存在沙箱数据目录中。

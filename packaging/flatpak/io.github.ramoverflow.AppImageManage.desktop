@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=AppImageManage
+Comment=Manage AppImages with ease
+Exec=AppImageManage %U
+Icon=io.github.ramoverflow.AppImageManage
+Terminal=false
+Categories=Utility;
+StartupNotify=true
+StartupWMClass=AppImageManage
+MimeType=application/vnd.appimage;application/x-appimage;application/x-iso9660-appimage;
+Keywords=AppImage;
