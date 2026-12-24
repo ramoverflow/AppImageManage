@@ -1,8 +1,0 @@
-<Solution>
-  <Folder Name="/src/">
-    <Project Path="src/Gearlever.Core/Gearlever.Core.csproj" />
-  </Folder>
-  <Folder Name="/tests/">
-    <Project Path="tests/Gearlever.Core.Tests/Gearlever.Core.Tests.csproj" />
-  </Folder>
-</Solution>

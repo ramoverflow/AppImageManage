@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AppImageManage.Core/AppImageManage.Core.csproj" />
+    <Project Path="src/AppImageManage.App/AppImageManage.App.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AppImageManage.Core.Tests/AppImageManage.Core.Tests.csproj" />
+  </Folder>
+</Solution>

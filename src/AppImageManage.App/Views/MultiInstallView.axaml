@@ -1,0 +1,63 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AppImageManage.App.ViewModels"
+             x:Class="AppImageManage.App.Views.MultiInstallView"
+             x:DataType="vm:MultiInstallViewModel"
+             x:CompileBindings="True">
+  <Grid Margin="24,20,24,16" RowDefinitions="Auto,Auto,*">
+    <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+      <StackPanel Spacing="4">
+        <StackPanel Orientation="Horizontal" Spacing="10">
+          <Button Classes="ghost" Content="← 返回" Click="OnBackClick" />
+          <TextBlock Text="{Binding HeaderText}" Classes="h1" VerticalAlignment="Center" />
+        </StackPanel>
+        <TextBlock Text="{Binding StatusText}" Classes="muted" Margin="4,0,0,0" />
+      </StackPanel>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+        <Border Classes="badgeWarn" IsVisible="{Binding ShowAlreadyInstalledWarning}">
+          <TextBlock Text="部分应用已安装" FontSize="11" Foreground="{StaticResource Warn}" />
+        </Border>
+        <Button Classes="primary" Content="全部移动到应用菜单"
+                IsEnabled="{Binding CanInstallAll}"
+                IsVisible="{Binding CanInstallAll}"
+                Click="OnInstallAllClick" />
+      </StackPanel>
+    </Grid>
+
+    <Border Grid.Row="1" Classes="softcard" Margin="0,14,0,12">
+      <TextBlock Text="已选择多个 AppImage 文件。可以逐个查看详情，或一次全部加入应用菜单。安装前请确认文件来源可信。"
+                 Classes="muted" TextWrapping="Wrap" />
+    </Border>
+
+    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+      <ItemsControl ItemsSource="{Binding Apps}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:AppItemViewModel">
+            <Border Classes="card" Margin="0,0,0,8" Padding="14,12">
+              <Grid ColumnDefinitions="Auto,*,Auto">
+                <Border Width="48" Height="48" CornerRadius="12" Background="{StaticResource Bg2}" ClipToBounds="True">
+                  <Grid>
+                    <Image Source="{Binding Icon}" IsVisible="{Binding HasIcon}" Width="38" Height="38" Stretch="Uniform" />
+                    <TextBlock Text="{Binding Letter}" IsVisible="{Binding NoIcon}" FontSize="19" FontWeight="Bold"
+                               Foreground="{StaticResource Fg1}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  </Grid>
+                </Border>
+                <StackPanel Grid.Column="1" Margin="14,0,12,0" VerticalAlignment="Center" Spacing="3">
+                  <TextBlock Text="{Binding Name}" Classes="h3" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding Description}" Classes="muted" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding MetaText}" Classes="dim" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <Border Classes="badgeOk" IsVisible="{Binding IsInstalled}">
+                    <TextBlock Text="已安装" FontSize="11" Foreground="{StaticResource Good}" />
+                  </Border>
+                  <Button Classes="secondary" Content="详情" Click="OnDetailsClick" Padding="12,6" FontSize="12" />
+                </StackPanel>
+              </Grid>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

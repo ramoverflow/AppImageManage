@@ -8,7 +8,7 @@
     <AssemblyVersion>4.6.2.0</AssemblyVersion>
     <FileVersion>4.6.2.0</FileVersion>
     <InformationalVersion>4.6.2</InformationalVersion>
-    <Product>Gear Lever .NET</Product>
-    <Company>Gear Lever .NET contributors</Company>
+    <Product>AppImageManage</Product>
+    <Company>AppImageManage contributors</Company>
   </PropertyGroup>
 </Project>

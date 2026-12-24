@@ -1,0 +1,204 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AppImageManage.App.ViewModels"
+             x:Class="AppImageManage.App.Views.AppDetailsView"
+             x:DataType="vm:AppDetailsViewModel"
+             x:CompileBindings="True">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="24,18,24,24" Spacing="16" MaxWidth="860" HorizontalAlignment="Stretch">
+
+      <!-- Back -->
+      <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding ShowBack}">
+        <Button Classes="ghost" Content="← 返回" Click="OnBackClick" />
+        <TextBlock Text="应用详情" Classes="muted" VerticalAlignment="Center" />
+      </StackPanel>
+
+      <!-- Hero card -->
+      <Border Classes="card" Padding="22">
+        <StackPanel Spacing="16">
+          <Grid ColumnDefinitions="Auto,*">
+            <Border Width="92" Height="92" CornerRadius="20" Background="{StaticResource Bg2}" ClipToBounds="True">
+              <Grid>
+                <Image Source="{Binding Icon}" IsVisible="{Binding HasIcon}" Width="76" Height="76" Stretch="Uniform" />
+                <TextBlock Text="{Binding Letter}"
+                           IsVisible="{Binding NoIcon}"
+                           FontSize="36" FontWeight="Bold"
+                           Foreground="{StaticResource Fg1}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Grid>
+            </Border>
+
+            <StackPanel Grid.Column="1" Margin="18,4,0,0" Spacing="6">
+              <TextBlock Text="{Binding Name}" Classes="h1" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding Description}" Classes="muted" TextWrapping="Wrap" MaxWidth="600"
+                         HorizontalAlignment="Left" />
+              <WrapPanel Orientation="Horizontal" IsVisible="{Binding ShowDetails}">
+                <Border Classes="pill" Margin="0,4,8,0" IsVisible="{Binding HasVersionPill}">
+                  <TextBlock Text="{Binding VersionPill}" FontSize="11" Foreground="{StaticResource Fg0}" />
+                </Border>
+                <Border Classes="pill" Margin="0,4,8,0">
+                  <TextBlock Text="{Binding SizePill}" FontSize="11" Foreground="{StaticResource Fg1}" />
+                </Border>
+                <Border Classes="pill" Margin="0,4,8,0">
+                  <TextBlock Text="{Binding TypePill}" FontSize="11" Foreground="{StaticResource Fg1}" />
+                </Border>
+                <Border Classes="pill" Margin="0,4,8,0">
+                  <TextBlock Text="{Binding ArchPill}" FontSize="11" Foreground="{StaticResource Fg1}" />
+                </Border>
+              </WrapPanel>
+            </StackPanel>
+          </Grid>
+
+          <TextBlock Text="{Binding StatusLine}" Foreground="{StaticResource Accent}" FontSize="12" TextWrapping="Wrap" />
+
+          <!-- Action buttons -->
+          <WrapPanel Orientation="Horizontal">
+            <Button Classes="secondary"
+                    Classes.danger="{Binding IsInstalled}"
+                    Classes.primary="{Binding !IsInstalled}"
+                    Content="{Binding PrimaryButtonText}"
+                    IsEnabled="{Binding PrimaryEnabled}"
+                    Click="OnPrimaryClick"
+                    Margin="0,0,10,8" />
+            <Button Classes="secondary"
+                    Content="{Binding SecondaryButtonText}"
+                    IsEnabled="{Binding SecondaryEnabled}"
+                    Click="OnSecondaryClick"
+                    Margin="0,0,10,8" />
+            <Button Classes="ghost"
+                    Content="打开所在文件夹"
+                    Click="OnOpenFolderClick"
+                    IsVisible="{Binding ShowDetails}"
+                    Margin="0,0,10,8" />
+            <Button Classes="primary"
+                    Content="{Binding UpdateButtonText}"
+                    IsVisible="{Binding ShowUpdateButton}"
+                    IsEnabled="{Binding UpdateButtonEnabled}"
+                    Click="OnUpdateClick"
+                    Margin="0,0,10,8" />
+          </WrapPanel>
+
+          <!-- Update progress -->
+          <StackPanel Spacing="7" IsVisible="{Binding ShowUpdateProgress}">
+            <ProgressBar Minimum="0" Maximum="1" Value="{Binding UpdateProgress}" />
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="{Binding UpdateProgressText}" Classes="muted" />
+              <Button Grid.Column="1" Classes="secondary" Content="取消更新"
+                      IsVisible="{Binding IsUpdating}"
+                      Click="OnCancelUpdateClick" Padding="12,5" FontSize="12" />
+            </Grid>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <!-- Details -->
+      <StackPanel Spacing="16" IsVisible="{Binding ShowDetails}">
+
+        <!-- Update management -->
+        <Border Classes="card" IsVisible="{Binding ShowUpdateSourceSection}">
+          <StackPanel Spacing="12">
+            <TextBlock Text="更新管理" Classes="h3" />
+            <TextBlock Text="{Binding UpdateSourceDescription}" Classes="muted" TextWrapping="Wrap" />
+
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+              <TextBlock Text="更新管理器" Classes="muted" VerticalAlignment="Center" />
+              <ComboBox Grid.Column="1"
+                        ItemsSource="{Binding Managers}"
+                        SelectedItem="{Binding SelectedManager, Mode=TwoWay}"
+                        HorizontalAlignment="Stretch" />
+              <Button Grid.Column="2" Classes="primary" Content="保存更新源"
+                      IsVisible="{Binding ShowSaveButton}"
+                      Click="OnSaveSourceClick" Padding="14,8" />
+            </Grid>
+
+            <ItemsControl ItemsSource="{Binding Fields}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:FormFieldViewModel">
+                  <Grid ColumnDefinitions="150,*" Margin="0,5">
+                    <TextBlock Text="{Binding Label}" Classes="muted" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    <TextBox Grid.Column="1"
+                             Text="{Binding Value, Mode=TwoWay}"
+                             PlaceholderText="{Binding Placeholder}"
+                             IsVisible="{Binding IsTextField}"
+                             IsReadOnly="{Binding IsReadOnly}"
+                             IsEnabled="{Binding IsEditable}" />
+                    <CheckBox Grid.Column="1"
+                              Content="允许"
+                              IsChecked="{Binding BoolValue, Mode=TwoWay}"
+                              IsVisible="{Binding IsBoolField}"
+                              IsEnabled="{Binding IsEditable}" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <TextBlock Text="{Binding UpdateStatusText}" Classes="muted" TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+
+        <!-- App info -->
+        <Border Classes="card">
+          <StackPanel Spacing="12">
+            <TextBlock Text="应用信息" Classes="h3" />
+            <Grid ColumnDefinitions="120,*" RowDefinitions="Auto,Auto" RowSpacing="8">
+              <TextBlock Text="AppImage 路径" Classes="muted" />
+              <TextBlock Grid.Column="1" Text="{Binding PathText}" FontSize="12" TextWrapping="Wrap" />
+              <TextBlock Grid.Row="1" Text="桌面入口" Classes="muted" />
+              <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding DesktopIdText}" FontSize="12" TextWrapping="Wrap" />
+            </Grid>
+
+            <Border Height="1" Background="{StaticResource Bg3}" />
+
+            <TextBlock Text="启动参数" Classes="h3" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+              <TextBox Text="{Binding ExecArgs, Mode=TwoWay}" PlaceholderText="例如 --disable-gpu" />
+              <Button Grid.Column="1" Classes="secondary" Content="保存参数" Click="OnSaveExecArgsClick" />
+            </Grid>
+
+            <Border Height="1" Background="{StaticResource Bg3}" />
+
+            <TextBlock Text="网站" Classes="h3" />
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+              <TextBox Text="{Binding Website, Mode=TwoWay}" PlaceholderText="https://example.com" />
+              <Button Grid.Column="1" Classes="secondary" Content="保存" Click="OnSaveWebsiteClick" />
+              <Button Grid.Column="2" Classes="ghost" Content="打开" Click="OnOpenWebsiteClick" />
+            </Grid>
+            <TextBlock Text="{Binding WebsiteStatus}" Classes="dim" />
+
+            <Border Height="1" Background="{StaticResource Bg3}" />
+
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="元数据读取自 AppImage 内部 .desktop 与图标；如应用更新后信息不一致可重新读取。"
+                         Classes="muted" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0" />
+              <Button Grid.Column="1" Classes="secondary" Content="刷新元数据" Click="OnReloadMetadataClick" />
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <!-- Environment variables -->
+        <Border Classes="card" IsVisible="{Binding ShowEnvSection}">
+          <StackPanel Spacing="12">
+            <TextBlock Text="环境变量" Classes="h3" />
+            <TextBlock Text="添加或自定义此应用的环境变量，写入桌面入口的 Exec（env KEY=VALUE ...）。" Classes="muted" TextWrapping="Wrap" />
+            <ItemsControl ItemsSource="{Binding EnvVars}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:EnvVarViewModel">
+                  <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="8" Margin="0,4">
+                    <TextBox Text="{Binding Key, Mode=TwoWay}" PlaceholderText="KEY" />
+                    <TextBox Grid.Column="1" Text="{Binding Value, Mode=TwoWay}" PlaceholderText="VALUE" />
+                    <Button Grid.Column="2" Classes="ghost" Content="删除" Click="OnDeleteEnvClick" Foreground="{StaticResource Bad}" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Button Classes="secondary" Content="添加变量" Click="OnAddEnvClick" />
+              <Button Classes="primary" Content="保存环境变量" Click="OnSaveEnvClick" />
+              <TextBlock Text="{Binding EnvStatus}" Classes="muted" VerticalAlignment="Center" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>
