@@ -1,0 +1,123 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Gearlever.App.ViewModels"
+             x:Class="Gearlever.App.Views.UpdateQueueView"
+             x:DataType="vm:UpdateQueueViewModel"
+             x:CompileBindings="True">
+  <Grid Margin="24,20,24,16">
+
+    <!-- Empty state -->
+    <Border IsVisible="{Binding !HasItems}" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="440">
+      <StackPanel Spacing="10" HorizontalAlignment="Center">
+        <Border Width="72" Height="72" CornerRadius="36" Background="{StaticResource Bg2}" HorizontalAlignment="Center">
+          <TextBlock Text="↻" FontSize="30" Foreground="{StaticResource Fg2}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+        <TextBlock Text="更新中心" Classes="h1" HorizontalAlignment="Center" />
+        <TextBlock Text="没有正在进行的更新任务。请在“已安装应用”中检查更新，然后点击“更新全部”。"
+                   Classes="muted" TextWrapping="Wrap" TextAlignment="Center" />
+        <Button Classes="secondary" Content="前往已安装应用" HorizontalAlignment="Center" Click="OnDoneClick" />
+      </StackPanel>
+    </Border>
+
+    <!-- Queue -->
+    <Grid IsVisible="{Binding HasItems}" RowDefinitions="Auto,Auto,Auto,*">
+      <!-- Header -->
+      <StackPanel Grid.Row="0" Spacing="10">
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+            <Button Classes="ghost" Content="← 返回" Click="OnDoneClick" IsVisible="{Binding !IsRunning}" />
+            <TextBlock Text="{Binding HeaderText}" Classes="h1" VerticalAlignment="Center" />
+          </StackPanel>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+            <Button Classes="danger" Content="取消全部更新" IsVisible="{Binding ShowCancelButton}" Click="OnCancelClick" />
+            <Button Classes="secondary" Content="重试失败项" IsVisible="{Binding ShowRetryButton}" Click="OnRetryClick" />
+            <Button Classes="primary" Content="返回应用列表" IsVisible="{Binding ShowDoneButton}" Click="OnDoneClick" />
+          </StackPanel>
+        </Grid>
+
+        <ProgressBar Minimum="0" Maximum="1" Value="{Binding TotalProgress}" Height="8" />
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="14">
+          <TextBlock Text="{Binding CountsText}" Classes="muted" />
+          <TextBlock Grid.Column="1" Text="{Binding SpeedText}" Foreground="{StaticResource Accent}" FontSize="12" FontWeight="SemiBold" />
+          <TextBlock Grid.Column="2" Text="{Binding BytesText}" Classes="dim" VerticalAlignment="Center" />
+        </Grid>
+
+        <TextBlock Text="{Binding DoneSummary}" Classes="h3" Foreground="{StaticResource Good}" IsVisible="{Binding IsFinished}" />
+        <TextBlock Text="{Binding ErrorText}" Foreground="{StaticResource Bad}" FontSize="12" TextWrapping="Wrap" />
+      </StackPanel>
+
+      <!-- Options before start -->
+      <Border Grid.Row="1" Classes="card" Margin="0,16,0,0" IsVisible="{Binding ShowStartPanel}">
+        <StackPanel Spacing="14">
+          <TextBlock Text="本次更新选项" Classes="h3" />
+          <TextBlock Text="代理与并发设置仅对本次更新生效；也可以在“设置”中修改默认值。默认并发数来自设置。"
+                     Classes="muted" TextWrapping="Wrap" />
+
+          <Grid ColumnDefinitions="130,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="8">
+            <TextBlock Text="下载代理" Classes="muted" VerticalAlignment="Center" />
+            <ComboBox Grid.Column="1" HorizontalAlignment="Stretch"
+                      ItemsSource="{Binding ProxyModeOptions}"
+                      SelectedIndex="{Binding SelectedProxyIndex, Mode=TwoWay}" />
+
+            <TextBlock Grid.Row="1" Text="代理地址" Classes="muted" VerticalAlignment="Center" IsVisible="{Binding ShowCustomProxy}" />
+            <TextBox Grid.Row="1" Grid.Column="1"
+                     Text="{Binding CustomProxyUrl, Mode=TwoWay}"
+                     PlaceholderText="http://127.0.0.1:7890 或 socks5://127.0.0.1:1080"
+                     IsVisible="{Binding ShowCustomProxy}" />
+          </Grid>
+          <TextBlock Text="{Binding ProxyModeHint}" Classes="dim" />
+          <TextBlock Text="{Binding ProxyHint}" Classes="dim" />
+
+          <Grid ColumnDefinitions="130,*" ColumnSpacing="10">
+            <TextBlock Text="同时下载数量" Classes="muted" VerticalAlignment="Center" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12">
+              <ComboBox ItemsSource="{Binding ConcurrencyOptions}"
+                        SelectedItem="{Binding SelectedConcurrency, Mode=TwoWay}"
+                        Width="110" />
+              <TextBlock Text="{Binding ConcurrencySummary}" Classes="muted" VerticalAlignment="Center" />
+            </StackPanel>
+          </Grid>
+
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <Button Classes="primary" Content="开始更新" Click="OnStartClick" />
+            <Button Classes="ghost" Content="返回应用列表" Click="OnDoneClick" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <!-- Items -->
+      <ScrollViewer Grid.Row="3" Margin="0,16,0,0" VerticalScrollBarVisibility="Auto">
+        <ItemsControl ItemsSource="{Binding Items}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:UpdateQueueItemViewModel">
+              <Border Classes="card" Margin="0,0,0,8" Padding="14,12">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                  <Border Width="44" Height="44" CornerRadius="10" Background="{StaticResource Bg2}" ClipToBounds="True">
+                    <Grid>
+                      <Image Source="{Binding App.Icon}" IsVisible="{Binding App.HasIcon}" Width="36" Height="36" Stretch="Uniform" />
+                      <TextBlock Text="{Binding App.Letter}" IsVisible="{Binding App.NoIcon}" FontSize="18" FontWeight="Bold"
+                                 Foreground="{StaticResource Fg1}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
+                  </Border>
+
+                  <StackPanel Grid.Column="1" Margin="14,0,14,0" Spacing="4" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding App.Name}" Classes="h3" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding StateText}" Classes="muted" />
+                    <TextBlock Text="{Binding DetailText}" Classes="dim" TextTrimming="CharacterEllipsis" />
+                    <ProgressBar Minimum="0" Maximum="1" Value="{Binding Progress}"
+                                 IsIndeterminate="{Binding IsIndeterminate}"
+                                 Height="6" Margin="0,2,0,0" />
+                  </StackPanel>
+
+                  <Border Grid.Column="2" Classes="pill" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding StateBadge}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Fg0}" />
+                  </Border>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+    </Grid>
+  </Grid>
+</UserControl>
